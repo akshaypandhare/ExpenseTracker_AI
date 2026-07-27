@@ -1,0 +1,3 @@
+# Prisma Migrate Lock
+# This file locks your Prisma schema provider for migrate.
+provider = "postgresql"
