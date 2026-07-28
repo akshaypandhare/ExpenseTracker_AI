@@ -9,6 +9,24 @@ type GeminiExpenseDraft = {
   reason: string;
 };
 
+export type ParseExpenseSuccess = {
+  ok: true;
+  draft: GeminiExpenseDraft;
+};
+
+export type ParseExpenseUnclear = {
+  ok: false;
+  missing: Array<"amount" | "category" | "description">;
+  message: string;
+};
+
+export type ParseExpenseResult = ParseExpenseSuccess | ParseExpenseUnclear;
+
+const LOW_CONFIDENCE = 0.45;
+
+const DEFAULT_UNCLEAR_MESSAGE =
+  "Couldn't read that expense. Please include an amount and what you spent on. Example: bought eggs for 45 rs on UPI";
+
 type CategoryOption = {
   id: string;
   label: string;
@@ -45,12 +63,23 @@ function extractJsonObject(text: string): unknown {
   return JSON.parse(raw.slice(start, end + 1));
 }
 
+function unclearResult(
+  missing: ParseExpenseUnclear["missing"],
+  message?: string,
+): ParseExpenseUnclear {
+  return {
+    ok: false,
+    missing,
+    message: message?.trim() || DEFAULT_UNCLEAR_MESSAGE,
+  };
+}
+
 export async function parseExpensePromptWithGemini(input: {
   prompt: string;
   today: string;
   categories: CategoryOption[];
   paymentModes: PaymentModeOption[];
-}): Promise<GeminiExpenseDraft> {
+}): Promise<ParseExpenseResult> {
   const { apiKey, model } = getGeminiConfig();
 
   const prompt = `
@@ -61,39 +90,44 @@ ${JSON.stringify(input.prompt)}
 
 Today's date (YYYY-MM-DD): ${input.today}
 
-Allowed categories (pick exactly one categoryId):
+Allowed categories (pick exactly one categoryId when the spend is clear):
 ${input.categories.map((c) => `- ${c.id}: ${c.label}`).join("\n")}
 
 Allowed payment modes (pick one paymentModeId if mentioned, else null):
 ${input.paymentModes.map((m) => `- ${m.id}: ${m.name}`).join("\n")}
 
-Extract:
-- amount: number in INR (from phrases like "45 rs", "₹450", "rs 120", "120 rupees")
-- categoryId: best match from the category list only (prefer subcategory/leaf when possible)
-- paymentModeId: from payment mode list if user mentioned cash/upi/card/wallet/net banking, else null
-- merchant: short shop/app/person name if present, else null
-- notes: short cleaned description (e.g. "4 eggs"), else null
-- expenseDate: YYYY-MM-DD if a date is mentioned, else null (app will use today)
-- confidence: 0 to 1
-- reason: one short sentence
+Your job:
+1) If the text is gibberish, random words, or does NOT clearly describe a real expense with an amount, DO NOT invent values.
+2) Only extract when you can confidently find an amount (INR) and what the money was spent on.
 
-Rules:
-- amount is required and must be > 0
-- categoryId must be from the provided list
-- paymentModeId must be from the provided list or null
-- Understand messy English / Hinglish
-
-Return ONLY JSON:
+If unclear / incomplete, return ONLY:
 {
+  "ok": false,
+  "missing": ["amount"] or ["category"] or ["description"] or a combination,
+  "message": "short friendly instruction telling the user what to add"
+}
+
+If clear enough, return ONLY:
+{
+  "ok": true,
   "amount": 45,
-  "categoryId": "string",
-  "paymentModeId": "string or null",
+  "categoryId": "string from list",
+  "paymentModeId": "string from list or null",
   "merchant": "string or null",
   "notes": "string or null",
   "expenseDate": "YYYY-MM-DD or null",
   "confidence": 0.0,
-  "reason": "string"
+  "reason": "one short sentence"
 }
+
+Extraction rules when ok=true:
+- amount: number in INR (from phrases like "45 rs", "₹450", "rs 120", "120 rupees") — required and > 0
+- categoryId: must be from the provided list (prefer subcategory/leaf when possible)
+- paymentModeId: from list if cash/upi/card/wallet/net banking mentioned, else null
+- merchant / notes / expenseDate as available
+- confidence: 0 to 1 (use low confidence if guessing)
+- Understand messy English / Hinglish
+- Never invent an amount that was not written or clearly implied
 `.trim();
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -138,19 +172,53 @@ Return ONLY JSON:
     throw new Error("Gemini returned an empty response");
   }
 
-  const parsed = extractJsonObject(text) as Partial<GeminiExpenseDraft>;
+  const parsed = extractJsonObject(text) as Partial<GeminiExpenseDraft> & {
+    ok?: boolean;
+    missing?: string[];
+    message?: string;
+  };
+
+  if (parsed.ok === false) {
+    const allowedMissing = new Set(["amount", "category", "description"]);
+    const missing = (parsed.missing ?? ["amount", "description"]).filter(
+      (item): item is ParseExpenseUnclear["missing"][number] =>
+        allowedMissing.has(item),
+    );
+    return unclearResult(
+      missing.length > 0 ? missing : ["amount", "description"],
+      parsed.message,
+    );
+  }
+
   const allowedCategoryIds = new Set(input.categories.map((c) => c.id));
   const allowedPaymentModeIds = new Set(input.paymentModes.map((m) => m.id));
 
   const amount = Number(parsed.amount);
   if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error(
-      "Could not find a valid amount in your prompt. Try e.g. bought 4 eggs at 45 rs",
+    return unclearResult(
+      ["amount"],
+      "Please include a clear amount in rupees. Example: bought eggs for 45 rs",
     );
   }
 
   if (!parsed.categoryId || !allowedCategoryIds.has(parsed.categoryId)) {
-    throw new Error("Gemini suggested a category that does not exist");
+    return unclearResult(
+      ["category", "description"],
+      "Please say what you spent on more clearly (food, travel, medicines, etc.). Example: metro to office 40 cash",
+    );
+  }
+
+  const confidence =
+    typeof parsed.confidence === "number"
+      ? Math.max(0, Math.min(1, parsed.confidence))
+      : 0.5;
+
+  if (confidence < LOW_CONFIDENCE) {
+    return unclearResult(
+      ["amount", "description"],
+      parsed.reason?.trim() ||
+        "That looked unclear. Please include amount and what you bought/paid for. Example: swiggy dinner 320 upi",
+    );
   }
 
   const paymentModeId =
@@ -165,17 +233,17 @@ Return ONLY JSON:
       : null;
 
   return {
-    amount,
-    categoryId: parsed.categoryId,
-    paymentModeId,
-    merchant: parsed.merchant?.trim() || null,
-    notes: parsed.notes?.trim() || null,
-    expenseDate,
-    confidence:
-      typeof parsed.confidence === "number"
-        ? Math.max(0, Math.min(1, parsed.confidence))
-        : 0.5,
-    reason: parsed.reason?.trim() || "Parsed from your prompt.",
+    ok: true,
+    draft: {
+      amount,
+      categoryId: parsed.categoryId,
+      paymentModeId,
+      merchant: parsed.merchant?.trim() || null,
+      notes: parsed.notes?.trim() || null,
+      expenseDate,
+      confidence,
+      reason: parsed.reason?.trim() || "Parsed from your prompt.",
+    },
   };
 }
 

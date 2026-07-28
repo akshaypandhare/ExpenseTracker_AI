@@ -1,9 +1,13 @@
-import { endOfMonth, format, getDay } from "date-fns";
+import { getDay } from "date-fns";
 import { prisma } from "@/lib/db/prisma";
 import { getCurrentUserId } from "@/lib/auth/current-user";
 import {
+  formatDateIST,
   lastNMonthStarts,
+  endOfMonthIST,
   resolveDashboardWindow,
+  toAppZonedTime,
+  toDateColumnBound,
   type DashboardPreset,
   type DateWindow,
 } from "@/lib/domain/dates";
@@ -133,7 +137,7 @@ function buildDayOfWeekFromExpenses(expenses: Array<{ amount: { toString(): stri
   const totals = labels.map((label) => ({ day: label, amount: 0 }));
 
   for (const expense of expenses) {
-    const dayIndex = getDay(expense.expenseDate);
+    const dayIndex = getDay(toAppZonedTime(expense.expenseDate));
     totals[dayIndex].amount += toNumber(expense.amount);
   }
 
@@ -217,7 +221,7 @@ export async function getLargestExpense(from: Date, to: Date) {
     id: expense.id,
     amount: toNumber(expense.amount),
     notes: expense.notes,
-    expenseDate: expense.expenseDate.toISOString().slice(0, 10),
+    expenseDate: formatDateIST(expense.expenseDate),
     categoryName: expense.category.name,
     paymentModeName: expense.paymentMode.name,
   };
@@ -229,7 +233,7 @@ export async function getTrend(months = 6) {
   if (starts.length === 0) return [];
 
   const rangeFrom = starts[0];
-  const rangeTo = endOfMonth(starts[starts.length - 1]);
+  const rangeTo = toDateColumnBound(endOfMonthIST(starts[starts.length - 1]));
 
   const rows = await prisma.expense.findMany({
     where: {
@@ -241,20 +245,20 @@ export async function getTrend(months = 6) {
 
   const byMonth = new Map<string, number>();
   for (const start of starts) {
-    byMonth.set(format(start, "yyyy-MM"), 0);
+    byMonth.set(formatDateIST(start, "yyyy-MM"), 0);
   }
 
   for (const row of rows) {
-    const key = format(row.expenseDate, "yyyy-MM");
+    const key = formatDateIST(row.expenseDate, "yyyy-MM");
     if (!byMonth.has(key)) continue;
     byMonth.set(key, (byMonth.get(key) ?? 0) + toNumber(row.amount));
   }
 
   return starts.map((start) => {
-    const month = format(start, "yyyy-MM");
+    const month = formatDateIST(start, "yyyy-MM");
     return {
       month,
-      label: format(start, "MMM yyyy"),
+      label: formatDateIST(start, "MMM yyyy"),
       amount: byMonth.get(month) ?? 0,
     };
   });
@@ -405,7 +409,7 @@ export async function getDashboardData(input?: {
   const userId = await getCurrentUserId();
   const trendStarts = lastNMonthStarts(6);
   const trendFrom = trendStarts[0];
-  const trendTo = endOfMonth(trendStarts[trendStarts.length - 1]);
+  const trendTo = toDateColumnBound(endOfMonthIST(trendStarts[trendStarts.length - 1]));
 
   // Four DB round-trips in parallel (was many more duplicated lookups).
   const [windowExpenses, categories, budgetRows, trendRows] = await Promise.all([
@@ -481,18 +485,18 @@ export async function getDashboardData(input?: {
 
   const byMonth = new Map<string, number>();
   for (const start of trendStarts) {
-    byMonth.set(format(start, "yyyy-MM"), 0);
+    byMonth.set(formatDateIST(start, "yyyy-MM"), 0);
   }
   for (const row of trendRows) {
-    const key = format(row.expenseDate, "yyyy-MM");
+    const key = formatDateIST(row.expenseDate, "yyyy-MM");
     if (!byMonth.has(key)) continue;
     byMonth.set(key, (byMonth.get(key) ?? 0) + toNumber(row.amount));
   }
   const trend = trendStarts.map((start) => {
-    const month = format(start, "yyyy-MM");
+    const month = formatDateIST(start, "yyyy-MM");
     return {
       month,
-      label: format(start, "MMM yyyy"),
+      label: formatDateIST(start, "MMM yyyy"),
       amount: byMonth.get(month) ?? 0,
     };
   });
@@ -507,18 +511,18 @@ export async function getDashboardData(input?: {
   } | null = null;
   for (const row of windowExpenses) {
     const amount = toNumber(row.amount);
+    const expenseDate = formatDateIST(row.expenseDate);
     if (
       !largestSerialized ||
       amount > largestSerialized.amount ||
       (amount === largestSerialized.amount &&
-        row.expenseDate.toISOString().slice(0, 10) >
-          largestSerialized.expenseDate)
+        expenseDate > largestSerialized.expenseDate)
     ) {
       largestSerialized = {
         id: row.id,
         amount,
         notes: row.notes,
-        expenseDate: row.expenseDate.toISOString().slice(0, 10),
+        expenseDate,
         categoryName: row.category.name,
         paymentModeName: row.paymentMode.name,
       };
@@ -578,8 +582,8 @@ export async function getDashboardData(input?: {
     window: {
       preset: window.preset as DashboardPreset,
       label: window.label,
-      from: format(window.from, "yyyy-MM-dd"),
-      to: format(window.to, "yyyy-MM-dd"),
+      from: formatDateIST(window.from),
+      to: formatDateIST(window.to),
       dayCount: window.dayCount,
     },
     overview,

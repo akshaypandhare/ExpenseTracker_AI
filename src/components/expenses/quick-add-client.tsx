@@ -24,15 +24,26 @@ type SuggestionMeta = {
 
 type PaymentMode = { id: string; name: string };
 
+type AiWarning = {
+  message: string;
+  missing?: string[];
+};
+
+const EXAMPLE_PROMPTS = [
+  "bought eggs for 45 rs on UPI",
+  "swiggy dinner 320 upi",
+  "metro to office 40 cash",
+];
+
 export function QuickAddClient({
   paymentModes,
 }: {
   paymentModes: PaymentMode[];
 }) {
-  const [tab, setTab] = useState<"manual" | "ai">("manual");
+  const [tab, setTab] = useState<"manual" | "ai">("ai");
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<AiWarning | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [suggestion, setSuggestion] = useState<SuggestionMeta | null>(null);
   const [formKey, setFormKey] = useState(0);
@@ -41,7 +52,7 @@ export function QuickAddClient({
   async function runAiSuggest(event: React.FormEvent) {
     event.preventDefault();
     setLoading(true);
-    setError(null);
+    setWarning(null);
 
     const res = await fetch("/api/ai/suggest-expense", {
       method: "POST",
@@ -51,8 +62,15 @@ export function QuickAddClient({
     const json = await res.json();
     setLoading(false);
 
-    if (!res.ok) {
-      setError(json.error ?? "AI suggestion failed");
+    if (!res.ok || json.ok === false) {
+      setDraft(null);
+      setSuggestion(null);
+      setWarning({
+        message:
+          json.error ??
+          "Couldn't read that expense. Please include an amount and what you spent on.",
+        missing: Array.isArray(json.missing) ? json.missing : undefined,
+      });
       return;
     }
 
@@ -77,6 +95,19 @@ export function QuickAddClient({
         <button
           type="button"
           className={cn(
+            "inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm transition",
+            tab === "ai"
+              ? "bg-[var(--accent)] text-white"
+              : "text-[var(--muted)] hover:text-[var(--foreground)]",
+          )}
+          onClick={() => setTab("ai")}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          AI add
+        </button>
+        <button
+          type="button"
+          className={cn(
             "rounded-full px-4 py-2 text-sm transition",
             tab === "manual"
               ? "bg-[var(--accent)] text-white"
@@ -85,18 +116,6 @@ export function QuickAddClient({
           onClick={() => setTab("manual")}
         >
           Manual add
-        </button>
-        <button
-          type="button"
-          className={cn(
-            "rounded-full px-4 py-2 text-sm transition",
-            tab === "ai"
-              ? "bg-[var(--accent)] text-white"
-              : "text-[var(--muted)] hover:text-[var(--foreground)]",
-          )}
-          onClick={() => setTab("ai")}
-        >
-          AI add
         </button>
       </div>
 
@@ -114,15 +133,76 @@ export function QuickAddClient({
                 rows={4}
                 placeholder="bought 4 eggs at 45 rs"
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  if (warning) setWarning(null);
+                }}
                 required
                 autoFocus
               />
               <p className="mt-2 text-xs text-[var(--muted)]">
+                Include an amount and what you spent on. Payment mode/date are
+                optional.
+              </p>
+            </div>
+
+            {warning ? (
+              <div className="rounded-2xl bg-[#FEF6EE] px-4 py-3 ring-1 ring-[#F0D2B0]">
+                <p className="text-sm font-medium text-[#9A3412]">
+                  Couldn’t read that expense
+                </p>
+                <p className="mt-1 text-sm text-[#9A3412]/90">
+                  {warning.message}
+                </p>
+                {warning.missing && warning.missing.length > 0 ? (
+                  <p className="mt-2 text-xs text-[#9A3412]/80">
+                    Please clarify:{" "}
+                    {warning.missing
+                      .map((item) =>
+                        item === "amount"
+                          ? "amount"
+                          : item === "category"
+                            ? "expense type"
+                            : "what you spent on",
+                      )
+                      .join(", ")}
+                    .
+                  </p>
+                ) : null}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {EXAMPLE_PROMPTS.map((example) => (
+                    <button
+                      key={example}
+                      type="button"
+                      className="rounded-full bg-white/80 px-3 py-1 text-xs text-[#9A3412] ring-1 ring-[#F0D2B0] transition hover:bg-white"
+                      onClick={() => {
+                        setPrompt(example);
+                        setWarning(null);
+                      }}
+                    >
+                      {example}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-[#9A3412]/75">
+                  Or switch to{" "}
+                  <button
+                    type="button"
+                    className="font-medium underline"
+                    onClick={() => setTab("manual")}
+                  >
+                    Manual add
+                  </button>
+                  .
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--muted)]">
                 Examples: “swiggy dinner 320 upi”, “metro to office 40 cash”,
                 “family medicines from apollo 890 yesterday”
               </p>
-            </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={loading || !prompt.trim()}>
                 {loading ? (
@@ -137,9 +217,6 @@ export function QuickAddClient({
                   </>
                 )}
               </Button>
-              {error ? (
-                <span className="text-sm text-[var(--danger)]">{error}</span>
-              ) : null}
             </div>
           </form>
         </Panel>

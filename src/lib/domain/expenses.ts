@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { getCurrentUserId } from "@/lib/auth/current-user";
-import { parseDateOnly } from "@/lib/domain/dates";
+import { parseDateOnly, formatDateIST } from "@/lib/domain/dates";
 import { normalizeMerchant } from "@/lib/domain/merchant";
 import type { CreateExpenseInput, UpdateExpenseInput } from "@/lib/validators/expense";
 
@@ -203,7 +203,7 @@ export function serializeExpense(expense: ExpenseWithRelations) {
     paymentModeId: expense.paymentModeId,
     merchant: expense.merchant,
     notes: expense.notes,
-    expenseDate: expense.expenseDate.toISOString().slice(0, 10),
+    expenseDate: formatDateIST(expense.expenseDate),
     createdAt: expense.createdAt.toISOString(),
     updatedAt: expense.updatedAt.toISOString(),
     category: {

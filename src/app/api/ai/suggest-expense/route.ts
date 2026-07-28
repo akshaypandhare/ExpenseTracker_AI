@@ -12,7 +12,11 @@ export async function POST(request: NextRequest) {
     const parsed = aiSuggestExpenseSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Invalid payload" },
+        {
+          ok: false,
+          error: parsed.error.issues[0]?.message ?? "Invalid payload",
+          missing: ["description"],
+        },
         { status: 400 },
       );
     }
@@ -28,13 +32,16 @@ export async function POST(request: NextRequest) {
 
     if (selectable.length === 0) {
       return NextResponse.json(
-        { error: "No active categories found. Add categories first." },
+        {
+          ok: false,
+          error: "No active categories found. Add categories first.",
+        },
         { status: 400 },
       );
     }
 
     const today = toDateInputValue();
-    const suggestion = await parseExpensePromptWithGemini({
+    const result = await parseExpensePromptWithGemini({
       prompt: parsed.data.prompt,
       today,
       categories: selectable.map((item) => ({
@@ -47,6 +54,18 @@ export async function POST(request: NextRequest) {
       })),
     });
 
+    if (!result.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: result.message,
+          missing: result.missing,
+        },
+        { status: 422 },
+      );
+    }
+
+    const suggestion = result.draft;
     const selected = selectable.find(
       (item) => item.id === suggestion.categoryId,
     );
@@ -55,6 +74,7 @@ export async function POST(request: NextRequest) {
     );
 
     return NextResponse.json({
+      ok: true,
       draft: {
         amount: suggestion.amount,
         categoryId: suggestion.categoryId,
@@ -77,6 +97,12 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to get AI suggestion";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const friendly = /Gemini API|empty response|valid JSON/i.test(message)
+      ? "AI could not process that right now. Please try again, or use Manual add."
+      : message;
+    return NextResponse.json(
+      { ok: false, error: friendly },
+      { status: 500 },
+    );
   }
 }
