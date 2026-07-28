@@ -90,6 +90,7 @@ export function DuesClient({
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [historyIds, setHistoryIds] = useState<Record<string, boolean>>({});
   const [rowDrafts, setRowDrafts] = useState<
@@ -116,6 +117,26 @@ export function DuesClient({
     }));
   }
 
+  function resetFormFields() {
+    setPersonName("");
+    setAmount("");
+    setNotes("");
+    setEntryDate(today);
+  }
+
+  function closeForm() {
+    setFormOpen(false);
+    setError(null);
+    setSaving(false);
+    resetFormFields();
+  }
+
+  function switchTab(next: DueType) {
+    setTab(next);
+    // Closing on tab switch keeps each side clean; in-progress draft is discarded.
+    closeForm();
+  }
+
   async function submitTopForm(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -136,6 +157,8 @@ export function DuesClient({
     setSaving(false);
 
     if (!res.ok) {
+      // Keep form open so the user can fix the error without re-entering everything.
+      setFormOpen(true);
       setError(json.error ?? "Could not save");
       return;
     }
@@ -145,10 +168,9 @@ export function DuesClient({
       setSummary(summarize(next));
       return next;
     });
-    setPersonName("");
-    setAmount("");
-    setNotes("");
-    setEntryDate(today);
+    resetFormFields();
+    setFormOpen(false);
+    setError(null);
   }
 
   async function postEntry(
@@ -259,10 +281,7 @@ export function DuesClient({
       <div className="inline-flex rounded-2xl bg-white/65 p-1 ring-1 ring-[var(--panel-border)]">
         <button
           type="button"
-          onClick={() => {
-            setTab("LENT");
-            setError(null);
-          }}
+          onClick={() => switchTab("LENT")}
           className={`rounded-xl px-4 py-2 text-sm transition ${
             isLent
               ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-strong)]"
@@ -273,10 +292,7 @@ export function DuesClient({
         </button>
         <button
           type="button"
-          onClick={() => {
-            setTab("BORROWED");
-            setError(null);
-          }}
+          onClick={() => switchTab("BORROWED")}
           className={`rounded-xl px-4 py-2 text-sm transition ${
             !isLent
               ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-strong)]"
@@ -288,74 +304,102 @@ export function DuesClient({
       </div>
 
       <Panel>
-        <PanelTitle
-          title={isLent ? "Someone owes you" : "You owe someone"}
-          subtitle={
-            isLent
-              ? "Same person again? Just add — their balance increases."
-              : "Took more from the same person? Add again to increase."
-          }
-        />
-        <form
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          onSubmit={submitTopForm}
-        >
-          <div>
-            <FieldLabel htmlFor="due-person">
-              {isLent ? "Who owes you" : "Who you owe"}
-            </FieldLabel>
-            <TextField
-              id="due-person"
-              placeholder="Samir"
-              value={personName}
-              onChange={(event) => setPersonName(event.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="due-amount">Amount (₹)</FieldLabel>
-            <TextField
-              id="due-amount"
-              inputMode="decimal"
-              placeholder="100"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="due-date">Date</FieldLabel>
-            <TextField
-              id="due-date"
-              type="date"
-              value={entryDate}
-              onChange={(event) => setEntryDate(event.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <FieldLabel htmlFor="due-notes">Note (optional)</FieldLabel>
-            <FieldTextarea
-              id="due-notes"
-              rows={1}
-              placeholder="Optional"
-              value={notes}
-              onChange={(event) => setNotes(event.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-2 lg:col-span-4">
-            <Button type="submit" disabled={saving}>
-              {saving
-                ? "Saving..."
-                : isLent
-                  ? "Add lent amount"
-                  : "Add borrowed amount"}
+        {!formOpen ? (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="font-[family-name:var(--font-display)] text-xl tracking-tight">
+                {isLent ? "Lent amounts" : "Borrowed amounts"}
+              </h2>
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                {isLent
+                  ? "Add when someone takes money from you."
+                  : "Add when you take money from someone."}
+              </p>
+            </div>
+            <Button type="button" onClick={() => setFormOpen(true)}>
+              {isLent ? "Add lent amount" : "Add borrowed amount"}
             </Button>
-            {error ? (
-              <p className="mt-2 text-sm text-[var(--danger)]">{error}</p>
-            ) : null}
           </div>
-        </form>
+        ) : (
+          <>
+            <PanelTitle
+              title={isLent ? "Someone owes you" : "You owe someone"}
+              subtitle={
+                isLent
+                  ? "Same person again? Just add — their balance increases."
+                  : "Took more from the same person? Add again to increase."
+              }
+            />
+            <form
+              className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+              onSubmit={submitTopForm}
+            >
+              <div>
+                <FieldLabel htmlFor="due-person">
+                  {isLent ? "Who owes you" : "Who you owe"}
+                </FieldLabel>
+                <TextField
+                  id="due-person"
+                  placeholder="Samir"
+                  value={personName}
+                  onChange={(event) => setPersonName(event.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="due-amount">Amount (₹)</FieldLabel>
+                <TextField
+                  id="due-amount"
+                  inputMode="decimal"
+                  placeholder="100"
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="due-date">Date</FieldLabel>
+                <TextField
+                  id="due-date"
+                  type="date"
+                  value={entryDate}
+                  onChange={(event) => setEntryDate(event.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <FieldLabel htmlFor="due-notes">Note (optional)</FieldLabel>
+                <FieldTextarea
+                  id="due-notes"
+                  rows={1}
+                  placeholder="Optional"
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-4">
+                <Button type="submit" disabled={saving}>
+                  {saving
+                    ? "Saving..."
+                    : isLent
+                      ? "Save lent amount"
+                      : "Save borrowed amount"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={closeForm}
+                >
+                  Close
+                </Button>
+                {error ? (
+                  <p className="w-full text-sm text-[var(--danger)]">{error}</p>
+                ) : null}
+              </div>
+            </form>
+          </>
+        )}
       </Panel>
 
       <Panel>
@@ -363,6 +407,9 @@ export function DuesClient({
           title={isLent ? "People who owe you" : "People you owe"}
           subtitle="Tap a name to manage that balance."
         />
+        {!formOpen && error ? (
+          <p className="mb-3 text-sm text-[var(--danger)]">{error}</p>
+        ) : null}
 
         {visible.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">
