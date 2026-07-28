@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import { getCurrentUserId } from "@/lib/auth/current-user";
 import type {
   CreateCategoryInput,
   UpdateCategoryInput,
@@ -16,10 +16,10 @@ export type CategoryNode = {
 };
 
 async function buildTree(includeInactive: boolean) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const categories = await prisma.category.findMany({
     where: {
-      userId: user.id,
+      userId: userId,
       ...(includeInactive ? {} : { isActive: true }),
     },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
@@ -97,11 +97,11 @@ export async function listSelectableCategories() {
 }
 
 export async function createCategory(input: CreateCategoryInput) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
 
   if (input.parentId) {
     const parent = await prisma.category.findFirst({
-      where: { id: input.parentId, userId: user.id },
+      where: { id: input.parentId, userId: userId },
     });
     if (!parent) {
       throw new Error("Parent category not found");
@@ -112,7 +112,7 @@ export async function createCategory(input: CreateCategoryInput) {
   }
 
   const siblingWhere = {
-    userId: user.id,
+    userId: userId,
     parentId: input.parentId ?? null,
   };
 
@@ -123,7 +123,7 @@ export async function createCategory(input: CreateCategoryInput) {
 
   return prisma.category.create({
     data: {
-      userId: user.id,
+      userId: userId,
       parentId: input.parentId || null,
       name: input.name.trim(),
       color: input.color?.trim() || (input.parentId ? null : "#0F766E"),
@@ -135,9 +135,9 @@ export async function createCategory(input: CreateCategoryInput) {
 }
 
 export async function updateCategory(id: string, input: UpdateCategoryInput) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const existing = await prisma.category.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: userId },
   });
   if (!existing) return null;
 
@@ -156,7 +156,7 @@ export async function updateCategory(id: string, input: UpdateCategoryInput) {
   // When a parent is deactivated/reactivated, mirror to children for cleaner UX.
   if (input.isActive != null && !existing.parentId) {
     await prisma.category.updateMany({
-      where: { userId: user.id, parentId: id },
+      where: { userId: userId, parentId: id },
       data: { isActive: input.isActive },
     });
   }

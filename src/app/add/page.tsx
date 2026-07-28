@@ -1,13 +1,13 @@
 import { QuickAddClient } from "@/components/expenses/quick-add-client";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import { getCurrentUserId } from "@/lib/auth/current-user";
 import { prisma } from "@/lib/db/prisma";
 
 export const dynamic = "force-dynamic";
 
 export default async function AddExpensePage() {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const paymentModes = await prisma.paymentMode.findMany({
-    where: { userId: user.id, isActive: true },
+    where: { userId: userId, isActive: true },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
   });
 

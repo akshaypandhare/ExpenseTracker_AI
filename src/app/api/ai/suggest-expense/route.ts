@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseExpensePromptWithGemini } from "@/lib/ai/gemini";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import { getCurrentUserId } from "@/lib/auth/current-user";
 import { listSelectableCategories } from "@/lib/domain/categories";
 import { toDateInputValue } from "@/lib/domain/dates";
 import { prisma } from "@/lib/db/prisma";
@@ -17,11 +17,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const user = await getCurrentUser();
+    const userId = await getCurrentUserId();
     const [{ selectable }, paymentModes] = await Promise.all([
       listSelectableCategories(),
       prisma.paymentMode.findMany({
-        where: { userId: user.id, isActive: true },
+        where: { userId: userId, isActive: true },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       }),
     ]);

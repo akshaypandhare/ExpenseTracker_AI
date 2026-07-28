@@ -69,6 +69,7 @@ export function AppShell({
               <Link
                 key={href}
                 href={href}
+                prefetch
                 className={cn(
                   "inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm transition",
                   active

@@ -10,7 +10,15 @@ export default async function HomePage() {
   try {
     data = await getDashboardData({ preset: "this_month" });
   } catch (err) {
-    error = err instanceof Error ? err.message : "Failed to load dashboard";
+    const message = err instanceof Error ? err.message : "Failed to load dashboard";
+    if (/prepared statement/i.test(message)) {
+      error =
+        "Database pooler misconfigured. On Vercel, DATABASE_URL must include ?pgbouncer=true&connection_limit=1 then redeploy.";
+    } else if (/Unauthorized/i.test(message)) {
+      error = "You are not signed in. Open /login and sign in again.";
+    } else {
+      error = message;
+    }
   }
 
   if (error || !data) {
@@ -21,13 +29,10 @@ export default async function HomePage() {
         </h1>
         <p className="mt-2 text-sm text-[var(--muted)]">{error}</p>
         <p className="mt-4 text-sm text-[var(--muted)]">
-          Make sure Postgres is running and the database is seeded:
+          Production checklist: Vercel env must have DATABASE_URL (with
+          pgbouncer=true), DIRECT_URL, AUTH_SECRET, and AUTH_URL — then
+          Redeploy.
         </p>
-        <pre className="mt-3 overflow-x-auto rounded-2xl bg-[#14201b] p-4 text-xs text-[#d8f3ef]">
-{`docker compose up -d
-npm run db:migrate
-npm run db:seed`}
-        </pre>
       </div>
     );
   }

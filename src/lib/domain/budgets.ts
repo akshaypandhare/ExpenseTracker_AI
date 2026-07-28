@@ -1,11 +1,11 @@
 import { prisma } from "@/lib/db/prisma";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import { getCurrentUserId } from "@/lib/auth/current-user";
 import type { CreateBudgetInput, UpdateBudgetInput } from "@/lib/validators/budget";
 
 export async function listBudgets() {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const budgets = await prisma.budget.findMany({
-    where: { userId: user.id },
+    where: { userId: userId },
     include: { category: true },
     orderBy: [{ isActive: "desc" }, { updatedAt: "desc" }],
   });
@@ -27,17 +27,17 @@ export async function listBudgets() {
 }
 
 export async function createOrUpdateBudget(input: CreateBudgetInput) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
 
   const budget = await prisma.budget.upsert({
     where: {
       userId_categoryId: {
-        userId: user.id,
+        userId: userId,
         categoryId: input.categoryId,
       },
     },
     create: {
-      userId: user.id,
+      userId: userId,
       categoryId: input.categoryId,
       amount: input.amount,
       isActive: true,
@@ -66,9 +66,9 @@ export async function createOrUpdateBudget(input: CreateBudgetInput) {
 }
 
 export async function updateBudget(id: string, input: UpdateBudgetInput) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const existing = await prisma.budget.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: userId },
   });
   if (!existing) return null;
 
@@ -98,9 +98,9 @@ export async function updateBudget(id: string, input: UpdateBudgetInput) {
 }
 
 export async function deleteBudget(id: string) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const existing = await prisma.budget.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: userId },
   });
   if (!existing) return false;
 

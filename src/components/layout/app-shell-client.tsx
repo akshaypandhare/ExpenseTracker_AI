@@ -11,7 +11,7 @@ export function AppShellClient({
   userName?: string | null;
 }) {
   return (
-    <SessionProvider>
+    <SessionProvider refetchInterval={0} refetchOnWindowFocus={false}>
       <AppShell userName={userName}>{children}</AppShell>
     </SessionProvider>
   );

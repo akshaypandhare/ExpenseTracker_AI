@@ -33,7 +33,14 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const session = await auth();
+  let userName: string | null | undefined = null;
+  try {
+    const session = await auth();
+    userName = session?.user?.name;
+  } catch {
+    // Avoid a blank Vercel error page if AUTH_SECRET / session setup is wrong.
+    userName = null;
+  }
 
   return (
     <html
@@ -41,9 +48,7 @@ export default async function RootLayout({
       className={`${display.variable} ${body.variable} ${money.variable} h-full`}
     >
       <body className="min-h-full antialiased">
-        <AppShellClient userName={session?.user?.name}>
-          {children}
-        </AppShellClient>
+        <AppShellClient userName={userName}>{children}</AppShellClient>
       </body>
     </html>
   );

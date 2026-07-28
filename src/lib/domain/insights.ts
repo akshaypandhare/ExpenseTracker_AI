@@ -1,6 +1,6 @@
 import { endOfMonth, format, getDay } from "date-fns";
 import { prisma } from "@/lib/db/prisma";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import { getCurrentUserId } from "@/lib/auth/current-user";
 import {
   lastNMonthStarts,
   resolveDashboardWindow,
@@ -24,21 +24,24 @@ async function sumExpenses(userId: string, from: Date, to: Date) {
   };
 }
 
-export async function getCategoryTreeBreakdown(from: Date, to: Date) {
-  const user = await getCurrentUser();
-  const expenses = await prisma.expense.findMany({
-    where: {
-      userId: user.id,
-      expenseDate: { gte: from, lte: to },
-    },
-    include: { category: true },
-  });
+type CategoryRow = {
+  id: string;
+  name: string;
+  color: string | null;
+  parentId: string | null;
+};
 
-  const categories = await prisma.category.findMany({
-    where: { userId: user.id },
-  });
-  const byId = new Map(categories.map((c) => [c.id, c]));
+type WindowExpense = {
+  amount: { toString(): string } | number;
+  expenseDate: Date;
+  category: CategoryRow;
+  paymentMode: { id: string; name: string };
+};
 
+function buildCategoryTreeFromExpenses(
+  expenses: WindowExpense[],
+  categoriesById: Map<string, CategoryRow>,
+) {
   type Child = { id: string; name: string; color: string | null; amount: number };
   type Parent = {
     id: string;
@@ -53,7 +56,7 @@ export async function getCategoryTreeBreakdown(from: Date, to: Date) {
   for (const expense of expenses) {
     const category = expense.category;
     const parentId = category.parentId ?? category.id;
-    const parent = byId.get(parentId) ?? category;
+    const parent = categoriesById.get(parentId) ?? category;
     const amount = toNumber(expense.amount);
 
     const parentRow =
@@ -91,7 +94,10 @@ export async function getCategoryTreeBreakdown(from: Date, to: Date) {
       const children = Array.from(parent.children.values())
         .map((child) => ({
           ...child,
-          percent: parent.amount > 0 ? Math.round((child.amount / parent.amount) * 100) : 0,
+          percent:
+            parent.amount > 0
+              ? Math.round((child.amount / parent.amount) * 100)
+              : 0,
         }))
         .sort((a, b) => b.amount - a.amount);
 
@@ -107,16 +113,7 @@ export async function getCategoryTreeBreakdown(from: Date, to: Date) {
     .sort((a, b) => b.amount - a.amount);
 }
 
-export async function getPaymentModeSplit(from: Date, to: Date) {
-  const user = await getCurrentUser();
-  const expenses = await prisma.expense.findMany({
-    where: {
-      userId: user.id,
-      expenseDate: { gte: from, lte: to },
-    },
-    include: { paymentMode: true },
-  });
-
+function buildPaymentSplitFromExpenses(expenses: WindowExpense[]) {
   const totals = new Map<string, { id: string; name: string; amount: number }>();
   for (const expense of expenses) {
     const mode = expense.paymentMode;
@@ -128,20 +125,10 @@ export async function getPaymentModeSplit(from: Date, to: Date) {
     current.amount += toNumber(expense.amount);
     totals.set(mode.id, current);
   }
-
   return Array.from(totals.values()).sort((a, b) => b.amount - a.amount);
 }
 
-export async function getDayOfWeekBreakdown(from: Date, to: Date) {
-  const user = await getCurrentUser();
-  const expenses = await prisma.expense.findMany({
-    where: {
-      userId: user.id,
-      expenseDate: { gte: from, lte: to },
-    },
-    select: { amount: true, expenseDate: true },
-  });
-
+function buildDayOfWeekFromExpenses(expenses: Array<{ amount: { toString(): string } | number; expenseDate: Date }>) {
   const labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const totals = labels.map((label) => ({ day: label, amount: 0 }));
 
@@ -150,15 +137,74 @@ export async function getDayOfWeekBreakdown(from: Date, to: Date) {
     totals[dayIndex].amount += toNumber(expense.amount);
   }
 
-  // Monday-first for India workweek readability
   return [...totals.slice(1), totals[0]];
 }
 
+export async function getCategoryTreeBreakdown(from: Date, to: Date) {
+  const userId = await getCurrentUserId();
+  const [expenses, categories] = await Promise.all([
+    prisma.expense.findMany({
+      where: {
+        userId,
+        expenseDate: { gte: from, lte: to },
+      },
+      select: {
+        amount: true,
+        expenseDate: true,
+        category: {
+          select: { id: true, name: true, color: true, parentId: true },
+        },
+        paymentMode: { select: { id: true, name: true } },
+      },
+    }),
+    prisma.category.findMany({
+      where: { userId },
+      select: { id: true, name: true, color: true, parentId: true },
+    }),
+  ]);
+
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  return buildCategoryTreeFromExpenses(expenses, byId);
+}
+
+export async function getPaymentModeSplit(from: Date, to: Date) {
+  const userId = await getCurrentUserId();
+  const expenses = await prisma.expense.findMany({
+    where: {
+      userId,
+      expenseDate: { gte: from, lte: to },
+    },
+    select: {
+      amount: true,
+      expenseDate: true,
+      category: {
+        select: { id: true, name: true, color: true, parentId: true },
+      },
+      paymentMode: { select: { id: true, name: true } },
+    },
+  });
+
+  return buildPaymentSplitFromExpenses(expenses);
+}
+
+export async function getDayOfWeekBreakdown(from: Date, to: Date) {
+  const userId = await getCurrentUserId();
+  const expenses = await prisma.expense.findMany({
+    where: {
+      userId,
+      expenseDate: { gte: from, lte: to },
+    },
+    select: { amount: true, expenseDate: true },
+  });
+
+  return buildDayOfWeekFromExpenses(expenses);
+}
+
 export async function getLargestExpense(from: Date, to: Date) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const expense = await prisma.expense.findFirst({
     where: {
-      userId: user.id,
+      userId,
       expenseDate: { gte: from, lte: to },
     },
     include: { category: true, paymentMode: true },
@@ -178,33 +224,57 @@ export async function getLargestExpense(from: Date, to: Date) {
 }
 
 export async function getTrend(months = 6) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const starts = lastNMonthStarts(months);
+  if (starts.length === 0) return [];
 
-  const points = await Promise.all(
-    starts.map(async (start) => {
-      const end = endOfMonth(start);
-      const { total } = await sumExpenses(user.id, start, end);
-      return {
-        month: format(start, "yyyy-MM"),
-        label: format(start, "MMM yyyy"),
-        amount: total,
-      };
-    }),
-  );
+  const rangeFrom = starts[0];
+  const rangeTo = endOfMonth(starts[starts.length - 1]);
 
-  return points;
+  const rows = await prisma.expense.findMany({
+    where: {
+      userId,
+      expenseDate: { gte: rangeFrom, lte: rangeTo },
+    },
+    select: { amount: true, expenseDate: true },
+  });
+
+  const byMonth = new Map<string, number>();
+  for (const start of starts) {
+    byMonth.set(format(start, "yyyy-MM"), 0);
+  }
+
+  for (const row of rows) {
+    const key = format(row.expenseDate, "yyyy-MM");
+    if (!byMonth.has(key)) continue;
+    byMonth.set(key, (byMonth.get(key) ?? 0) + toNumber(row.amount));
+  }
+
+  return starts.map((start) => {
+    const month = format(start, "yyyy-MM");
+    return {
+      month,
+      label: format(start, "MMM yyyy"),
+      amount: byMonth.get(month) ?? 0,
+    };
+  });
 }
 
-export async function getBudgetProgress(from: Date, to: Date) {
-  const user = await getCurrentUser();
+export async function getBudgetProgress(
+  from: Date,
+  to: Date,
+  categories?: Awaited<ReturnType<typeof getCategoryTreeBreakdown>>,
+) {
+  const userId = await getCurrentUserId();
   const [budgets, breakdown] = await Promise.all([
     prisma.budget.findMany({
-      where: { userId: user.id, isActive: true },
+      where: { userId, isActive: true },
       include: { category: true },
       orderBy: { updatedAt: "desc" },
     }),
-    getCategoryTreeBreakdown(from, to),
+    categories
+      ? Promise.resolve(categories)
+      : getCategoryTreeBreakdown(from, to),
   ]);
 
   const spentByCategory = new Map(breakdown.map((item) => [item.id, item.amount]));
@@ -332,26 +402,136 @@ export async function getDashboardData(input?: {
     to: input?.to,
   });
 
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
+  const trendStarts = lastNMonthStarts(6);
+  const trendFrom = trendStarts[0];
+  const trendTo = endOfMonth(trendStarts[trendStarts.length - 1]);
 
-  const [current, categories, paymentModeSplit, dayOfWeek, largest, budgets, trend] =
-    await Promise.all([
-      sumExpenses(user.id, window.from, window.to),
-      getCategoryTreeBreakdown(window.from, window.to),
-      getPaymentModeSplit(window.from, window.to),
-      getDayOfWeekBreakdown(window.from, window.to),
-      getLargestExpense(window.from, window.to),
-      getBudgetProgress(window.from, window.to),
-      getTrend(6),
+  // Four DB round-trips in parallel (was many more duplicated lookups).
+  const [windowExpenses, categories, budgetRows, trendRows] = await Promise.all([
+      prisma.expense.findMany({
+        where: {
+          userId,
+          expenseDate: { gte: window.from, lte: window.to },
+        },
+        select: {
+          id: true,
+          amount: true,
+          notes: true,
+          expenseDate: true,
+          category: {
+            select: { id: true, name: true, color: true, parentId: true },
+          },
+          paymentMode: { select: { id: true, name: true } },
+        },
+      }),
+      prisma.category.findMany({
+        where: { userId },
+        select: { id: true, name: true, color: true, parentId: true },
+      }),
+      prisma.budget.findMany({
+        where: { userId, isActive: true },
+        include: { category: true },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.expense.findMany({
+        where: {
+          userId,
+          expenseDate: { gte: trendFrom, lte: trendTo },
+        },
+        select: { amount: true, expenseDate: true },
+      }),
     ]);
 
-  const topCategory = categories[0]
+  const categoriesById = new Map(categories.map((c) => [c.id, c]));
+  const categoryTree = buildCategoryTreeFromExpenses(
+    windowExpenses,
+    categoriesById,
+  );
+  const paymentModeSplit = buildPaymentSplitFromExpenses(windowExpenses);
+  const dayOfWeek = buildDayOfWeekFromExpenses(windowExpenses);
+
+  const current = {
+    total: windowExpenses.reduce((sum, row) => sum + toNumber(row.amount), 0),
+    count: windowExpenses.length,
+  };
+
+  const spentByCategory = new Map(
+    categoryTree.map((item) => [item.id, item.amount]),
+  );
+  const budgets = budgetRows.map((budget) => {
+    const spent = spentByCategory.get(budget.categoryId) ?? 0;
+    const amount = toNumber(budget.amount);
+    const percentage = amount > 0 ? Math.round((spent / amount) * 100) : 0;
+    const status: "ok" | "warning" | "over" =
+      percentage >= 100 ? "over" : percentage >= 80 ? "warning" : "ok";
+
+    return {
+      id: budget.id,
+      categoryId: budget.categoryId,
+      categoryName: budget.category.name,
+      categoryColor: budget.category.color,
+      amount,
+      spent,
+      remaining: amount - spent,
+      percentage,
+      status,
+    };
+  });
+
+  const byMonth = new Map<string, number>();
+  for (const start of trendStarts) {
+    byMonth.set(format(start, "yyyy-MM"), 0);
+  }
+  for (const row of trendRows) {
+    const key = format(row.expenseDate, "yyyy-MM");
+    if (!byMonth.has(key)) continue;
+    byMonth.set(key, (byMonth.get(key) ?? 0) + toNumber(row.amount));
+  }
+  const trend = trendStarts.map((start) => {
+    const month = format(start, "yyyy-MM");
+    return {
+      month,
+      label: format(start, "MMM yyyy"),
+      amount: byMonth.get(month) ?? 0,
+    };
+  });
+
+  let largestSerialized: {
+    id: string;
+    amount: number;
+    notes: string | null;
+    expenseDate: string;
+    categoryName: string;
+    paymentModeName: string;
+  } | null = null;
+  for (const row of windowExpenses) {
+    const amount = toNumber(row.amount);
+    if (
+      !largestSerialized ||
+      amount > largestSerialized.amount ||
+      (amount === largestSerialized.amount &&
+        row.expenseDate.toISOString().slice(0, 10) >
+          largestSerialized.expenseDate)
+    ) {
+      largestSerialized = {
+        id: row.id,
+        amount,
+        notes: row.notes,
+        expenseDate: row.expenseDate.toISOString().slice(0, 10),
+        categoryName: row.category.name,
+        paymentModeName: row.paymentMode.name,
+      };
+    }
+  }
+
+  const topCategory = categoryTree[0]
     ? {
-        id: categories[0].id,
-        name: categories[0].name,
-        color: categories[0].color,
-        amount: categories[0].amount,
-        percent: categories[0].percent,
+        id: categoryTree[0].id,
+        name: categoryTree[0].name,
+        color: categoryTree[0].color,
+        amount: categoryTree[0].amount,
+        percent: categoryTree[0].percent,
       }
     : null;
 
@@ -387,10 +567,10 @@ export async function getDashboardData(input?: {
   const insights = buildInsightCards({
     window,
     total: current.total,
-    categories,
+    categories: categoryTree,
     paymentModes: paymentModeSplit,
     dayOfWeek,
-    largest,
+    largest: largestSerialized,
     budgets,
   });
 
@@ -403,10 +583,10 @@ export async function getDashboardData(input?: {
       dayCount: window.dayCount,
     },
     overview,
-    categories,
+    categories: categoryTree,
     paymentModeSplit,
     dayOfWeek,
-    largest,
+    largest: largestSerialized,
     budgets,
     insights,
     trend,
@@ -414,3 +594,6 @@ export async function getDashboardData(input?: {
 }
 
 export type DashboardData = Awaited<ReturnType<typeof getDashboardData>>;
+
+// Keep sumExpenses available for any future use / seed checks
+export { sumExpenses };

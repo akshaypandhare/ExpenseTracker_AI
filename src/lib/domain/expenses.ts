@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import { getCurrentUserId } from "@/lib/auth/current-user";
 import { parseDateOnly } from "@/lib/domain/dates";
 import { normalizeMerchant } from "@/lib/domain/merchant";
 import type { CreateExpenseInput, UpdateExpenseInput } from "@/lib/validators/expense";
@@ -21,10 +21,10 @@ export async function listExpenses(filters: {
   paymentModeId?: string;
   q?: string;
 }) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
 
   const where: Prisma.ExpenseWhereInput = {
-    userId: user.id,
+    userId: userId,
   };
 
   if (filters.from || filters.to) {
@@ -91,13 +91,17 @@ async function rememberMerchantCategory(
 }
 
 export async function createExpense(input: CreateExpenseInput) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
+  const profile = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { defaultCurrency: true },
+  });
 
   const expense = await prisma.expense.create({
     data: {
-      userId: user.id,
+      userId: userId,
       amount: input.amount,
-      currency: user.defaultCurrency,
+      currency: profile?.defaultCurrency ?? "INR",
       categoryId: input.categoryId,
       paymentModeId: input.paymentModeId,
       merchant: input.merchant?.trim() || null,
@@ -107,15 +111,15 @@ export async function createExpense(input: CreateExpenseInput) {
     include: expenseInclude,
   });
 
-  await rememberMerchantCategory(user.id, input.merchant, input.categoryId);
+  await rememberMerchantCategory(userId, input.merchant, input.categoryId);
   return expense;
 }
 
 export async function updateExpense(id: string, input: UpdateExpenseInput) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
 
   const existing = await prisma.expense.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: userId },
   });
   if (!existing) return null;
 
@@ -138,15 +142,15 @@ export async function updateExpense(id: string, input: UpdateExpenseInput) {
 
   const merchant = input.merchant !== undefined ? input.merchant : expense.merchant;
   const categoryId = input.categoryId ?? expense.categoryId;
-  await rememberMerchantCategory(user.id, merchant, categoryId);
+  await rememberMerchantCategory(userId, merchant, categoryId);
 
   return expense;
 }
 
 export async function deleteExpense(id: string) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const existing = await prisma.expense.findFirst({
-    where: { id, userId: user.id },
+    where: { id, userId: userId },
   });
   if (!existing) return false;
 
@@ -155,14 +159,14 @@ export async function deleteExpense(id: string) {
 }
 
 export async function suggestCategoryForMerchant(merchant: string) {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
   const normalized = normalizeMerchant(merchant);
   if (!normalized) return null;
 
   const mapping = await prisma.merchantCategoryMap.findUnique({
     where: {
       userId_merchant: {
-        userId: user.id,
+        userId: userId,
         merchant: normalized,
       },
     },
@@ -177,10 +181,10 @@ export async function suggestCategoryForMerchant(merchant: string) {
 }
 
 export async function getQuickAddContext() {
-  const user = await getCurrentUser();
+  const userId = await getCurrentUserId();
 
   const lastExpense = await prisma.expense.findFirst({
-    where: { userId: user.id },
+    where: { userId: userId },
     include: { category: true, paymentMode: true },
     orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
   });
