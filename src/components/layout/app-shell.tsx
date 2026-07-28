@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Handshake,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -22,6 +23,8 @@ const navLinks = [
   { href: "/budgets", label: "Budgets", icon: Wallet },
   { href: "/categories", label: "Categories", icon: Tags },
 ];
+
+const duesLink = { href: "/dues", label: "Dues", icon: Handshake };
 
 function isActivePath(pathname: string, href: string) {
   if (href === "/") return pathname === "/";
@@ -42,6 +45,8 @@ export function AppShell({
   const isAuthPage = pathname === "/login" || pathname === "/register";
   const quickAddActive = isActivePath(pathname, "/add");
   const profileActive = isActivePath(pathname, "/profile");
+  const duesActive = isActivePath(pathname, duesLink.href);
+  const DuesIcon = duesLink.icon;
   const closeMobile = () => setMobileOpen(false);
 
   const initials = (userName ?? "U")
@@ -125,6 +130,25 @@ export function AppShell({
             </Link>
           );
         })}
+
+        <div
+          className="my-3 mx-3 h-px bg-[var(--panel-border)]"
+          aria-hidden="true"
+        />
+        <Link
+          href={duesLink.href}
+          prefetch
+          onClick={closeMobile}
+          className={cn(
+            "inline-flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm transition",
+            duesActive
+              ? "bg-[var(--accent-soft)] font-medium text-[var(--accent-strong)]"
+              : "text-[var(--foreground)] hover:bg-white/70",
+          )}
+        >
+          <DuesIcon className="h-4 w-4 shrink-0" />
+          {duesLink.label}
+        </Link>
       </nav>
 
       <div className="mt-4 border-t border-[var(--panel-border)] pt-4">

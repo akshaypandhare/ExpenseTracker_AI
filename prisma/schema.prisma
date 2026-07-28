@@ -23,8 +23,19 @@ model User {
   expenses             Expense[]
   merchantCategoryMaps MerchantCategoryMap[]
   budgets              Budget[]
+  moneyFlows           MoneyFlow[]
 
   @@map("users")
+}
+
+enum MoneyFlowType {
+  LENT
+  BORROWED
+}
+
+enum MoneyFlowEntryKind {
+  ADD
+  RETURN
 }
 
 model Category {
@@ -117,4 +128,39 @@ model Budget {
   @@unique([userId, categoryId])
   @@index([userId])
   @@map("budgets")
+}
+
+model MoneyFlow {
+  id             String        @id @default(cuid())
+  userId         String        @map("user_id")
+  type           MoneyFlowType
+  personName     String        @map("person_name")
+  /// lower(trim(personName)) for unique match per side
+  personKey      String        @map("person_key")
+  amount         Decimal       @db.Decimal(12, 2)
+  returnedAmount Decimal       @default(0) @map("returned_amount") @db.Decimal(12, 2)
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+
+  user    User             @relation(fields: [userId], references: [id])
+  entries MoneyFlowEntry[]
+
+  @@unique([userId, type, personKey])
+  @@index([userId, type])
+  @@map("money_flows")
+}
+
+model MoneyFlowEntry {
+  id          String             @id @default(cuid())
+  moneyFlowId String             @map("money_flow_id")
+  kind        MoneyFlowEntryKind
+  amount      Decimal            @db.Decimal(12, 2)
+  notes       String?
+  entryDate   DateTime           @map("entry_date") @db.Date
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  moneyFlow MoneyFlow @relation(fields: [moneyFlowId], references: [id], onDelete: Cascade)
+
+  @@index([moneyFlowId, entryDate])
+  @@map("money_flow_entries")
 }
