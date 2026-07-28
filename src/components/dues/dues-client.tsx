@@ -91,6 +91,7 @@ export function DuesClient({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [historyIds, setHistoryIds] = useState<Record<string, boolean>>({});
   const [rowDrafts, setRowDrafts] = useState<
     Record<string, { add: string; ret: string }>
   >({});
@@ -360,168 +361,184 @@ export function DuesClient({
       <Panel>
         <PanelTitle
           title={isLent ? "People who owe you" : "People you owe"}
-          subtitle="Open a row’s History to see each give and return."
+          subtitle="Tap a name to manage that balance."
         />
 
         {visible.length === 0 ? (
           <p className="text-sm text-[var(--muted)]">
-            No {isLent ? "lent" : "borrowed"} balances match.
+            No {isLent ? "lent" : "borrowed"} balances yet.
           </p>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {visible.map((item) => {
-              const expanded = Boolean(expandedIds[item.id]);
+              const open = Boolean(expandedIds[item.id]);
+              const historyOpen = Boolean(historyIds[item.id]);
               const draft = draftFor(item.id);
+
               return (
                 <div
                   key={item.id}
-                  className="rounded-2xl bg-white/70 px-4 py-3 ring-1 ring-[var(--panel-border)]"
+                  className="rounded-2xl bg-white/70 ring-1 ring-[var(--panel-border)]"
                 >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-base font-medium">{item.personName}</p>
-                        {item.settled ? (
-                          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs text-[var(--accent-strong)]">
-                            Settled
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-1 text-sm text-[var(--muted)]">
-                        Left{" "}
-                        <span className="money font-medium text-[var(--foreground)]">
-                          {formatINRPrecise(item.outstanding)}
-                        </span>
-                        {" · "}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedIds((current) => ({
+                        ...current,
+                        [item.id]: !open,
+                      }))
+                    }
+                    className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-white/40"
+                  >
+                    {open ? (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--muted)]" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-base font-medium">
+                      {item.personName}
+                    </span>
+                    {item.settled ? (
+                      <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs text-[var(--accent-strong)]">
+                        Settled
+                      </span>
+                    ) : null}
+                    <span className="money shrink-0 text-lg font-semibold tabular-nums">
+                      {formatINRPrecise(item.outstanding)}
+                    </span>
+                  </button>
+
+                  {open ? (
+                    <div className="space-y-3 border-t border-[var(--panel-border)] px-4 py-3">
+                      <p className="text-xs text-[var(--muted)]">
                         Total {formatINRPrecise(item.amount)}
                         {" · "}
                         Returned {formatINRPrecise(item.returnedAmount)}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[var(--muted)]">
+                        {" · "}
                         Updated {formatDisplayDate(item.lastEntryDate)}
                       </p>
-                    </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() =>
-                          setExpandedIds((current) => ({
-                            ...current,
-                            [item.id]: !expanded,
-                          }))
-                        }
-                      >
-                        {expanded ? (
-                          <ChevronDown className="h-4 w-4" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4" />
-                        )}
-                        History ({item.entryCount})
-                      </Button>
-                      {!item.settled ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() => void settle(item.id)}
-                        >
-                          Settle
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => void removeDue(item.id)}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <div className="flex flex-wrap items-end gap-2">
-                      <div className="min-w-[7rem] flex-1">
-                        <FieldLabel htmlFor={`add-${item.id}`}>
-                          {isLent ? "Add more given" : "Add more taken"}
-                        </FieldLabel>
-                        <TextField
-                          id={`add-${item.id}`}
-                          inputMode="decimal"
-                          placeholder="50"
-                          value={draft.add}
-                          onChange={(event) =>
-                            setDraft(item.id, "add", event.target.value)
-                          }
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() =>
-                          void postEntry(item.id, "ADD", draft.add)
-                        }
-                      >
-                        Add
-                      </Button>
-                    </div>
-                    {!item.settled ? (
-                      <div className="flex flex-wrap items-end gap-2">
-                        <div className="min-w-[7rem] flex-1">
-                          <FieldLabel htmlFor={`ret-${item.id}`}>
-                            {isLent ? "Received back" : "Paid back"}
-                          </FieldLabel>
-                          <TextField
-                            id={`ret-${item.id}`}
-                            inputMode="decimal"
-                            placeholder="40"
-                            value={draft.ret}
-                            onChange={(event) =>
-                              setDraft(item.id, "ret", event.target.value)
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div className="min-w-[7rem] flex-1">
+                            <FieldLabel htmlFor={`add-${item.id}`}>
+                              {isLent ? "Add more given" : "Add more taken"}
+                            </FieldLabel>
+                            <TextField
+                              id={`add-${item.id}`}
+                              inputMode="decimal"
+                              placeholder="50"
+                              value={draft.add}
+                              onChange={(event) =>
+                                setDraft(item.id, "add", event.target.value)
+                              }
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() =>
+                              void postEntry(item.id, "ADD", draft.add)
                             }
-                          />
+                          >
+                            Add
+                          </Button>
                         </div>
+                        {!item.settled ? (
+                          <div className="flex flex-wrap items-end gap-2">
+                            <div className="min-w-[7rem] flex-1">
+                              <FieldLabel htmlFor={`ret-${item.id}`}>
+                                {isLent ? "Received back" : "Paid back"}
+                              </FieldLabel>
+                              <TextField
+                                id={`ret-${item.id}`}
+                                inputMode="decimal"
+                                placeholder="40"
+                                value={draft.ret}
+                                onChange={(event) =>
+                                  setDraft(item.id, "ret", event.target.value)
+                                }
+                              />
+                            </div>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              onClick={() =>
+                                void postEntry(item.id, "RETURN", draft.ret)
+                              }
+                            >
+                              {isLent ? "Received" : "Paid"}
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
                         <Button
                           type="button"
                           variant="secondary"
                           onClick={() =>
-                            void postEntry(item.id, "RETURN", draft.ret)
+                            setHistoryIds((current) => ({
+                              ...current,
+                              [item.id]: !historyOpen,
+                            }))
                           }
                         >
-                          {isLent ? "Received" : "Paid"}
+                          {historyOpen ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                          History ({item.entryCount})
+                        </Button>
+                        {!item.settled ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void settle(item.id)}
+                          >
+                            Settle
+                          </Button>
+                        ) : null}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => void removeDue(item.id)}
+                        >
+                          Delete
                         </Button>
                       </div>
-                    ) : null}
-                  </div>
 
-                  {expanded ? (
-                    <div className="mt-3 space-y-2 border-t border-[var(--panel-border)] pt-3">
-                      {item.entries.length === 0 ? (
-                        <p className="text-sm text-[var(--muted)]">
-                          No history yet.
-                        </p>
-                      ) : (
-                        item.entries.map((entry) => (
-                          <div
-                            key={entry.id}
-                            className="flex items-start justify-between gap-3 text-sm"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium">
-                                {entryLabel(entry.kind, isLent)}
-                              </p>
-                              <p className="text-xs text-[var(--muted)]">
-                                {formatDisplayDate(entry.entryDate)}
-                                {entry.notes ? ` · ${entry.notes}` : ""}
-                              </p>
-                            </div>
-                            <p className="money shrink-0 font-medium">
-                              {entry.kind === "RETURN" ? "−" : "+"}
-                              {formatINRPrecise(entry.amount)}
+                      {historyOpen ? (
+                        <div className="space-y-2 border-t border-[var(--panel-border)] pt-3">
+                          {item.entries.length === 0 ? (
+                            <p className="text-sm text-[var(--muted)]">
+                              No history yet.
                             </p>
-                          </div>
-                        ))
-                      )}
+                          ) : (
+                            item.entries.map((entry) => (
+                              <div
+                                key={entry.id}
+                                className="flex items-start justify-between gap-3 text-sm"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-medium">
+                                    {entryLabel(entry.kind, isLent)}
+                                  </p>
+                                  <p className="text-xs text-[var(--muted)]">
+                                    {formatDisplayDate(entry.entryDate)}
+                                    {entry.notes ? ` · ${entry.notes}` : ""}
+                                  </p>
+                                </div>
+                                <p className="money shrink-0 font-medium">
+                                  {entry.kind === "RETURN" ? "−" : "+"}
+                                  {formatINRPrecise(entry.amount)}
+                                </p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
